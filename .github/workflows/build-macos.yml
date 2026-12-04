@@ -20,13 +20,23 @@ jobs:
       - name: DSP tests
         run: ctest --test-dir build --output-on-failure
 
-      - name: Ad-hoc sign bundles
+      - name: Code sign (Developer ID) bundles
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
           ART=build/Maudlin_artefacts/Release
-          codesign --force --deep --sign - "$ART/VST3/Maudlin.vst3"
-          codesign --force --deep --sign - "$ART/AU/Maudlin.component"
+          bash scripts/ci-codesign.sh "$ART/VST3/Maudlin.vst3"
+          bash scripts/ci-codesign.sh "$ART/AU/Maudlin.component"
           lipo -info "$ART/VST3/Maudlin.vst3/Contents/MacOS/Maudlin"
           lipo -info "$ART/AU/Maudlin.component/Contents/MacOS/Maudlin"
+
+      - name: Notarize + staple (Developer ID)
+        env:
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: bash scripts/ci-notarize.sh
 
       - name: Install for validation
         run: |

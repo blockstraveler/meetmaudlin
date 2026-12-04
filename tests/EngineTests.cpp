@@ -2,6 +2,7 @@
 //   c++ -std=c++17 -O2 -I Source tests/EngineTests.cpp -o engine_tests && ./engine_tests
 #include "dsp/MaudlinEngine.h"
 #include "dsp/Tempo.h"
+#include "dsp/CvJack.h"
 
 #include <cmath>
 #include <cstdio>
@@ -141,6 +142,56 @@ int main()
         CHECK (std::abs (syncedDelayMs (40.0, 2.0) - 750.0) < 1e-9, "1/2 @40 folds to 750 ms");
         CHECK (std::abs (syncedDelayMs (200.0, 0.125) - 37.5) < 1e-9, "1/32 @200 = 37.5 ms");
         CHECK (std::abs (syncedDelayMs (300.0, 0.0625) - 25.0) < 1e-9, "1/64 @300 = 25 ms");
+    }
+
+    // DIP switch decoding, per the Programmer's Reference Manual examples.
+    {
+        auto dec = [] (bool a, bool b, bool c, bool d, bool e, bool f)
+        { const bool s[6] = { a, b, c, d, e, f }; return decodeDips (s); };
+        auto j = decodeDips (kDefaultDips);
+        CHECK (j.mode == JackMode::externalControl && j.cvToFeed && ! j.cvToTime, "default program: CV -> feed");
+        j = dec (0, 1, 1, 1, 0, 0);
+        CHECK (j.mode == JackMode::externalControl && ! j.cvToFeed && j.cvToTime, "program: CV -> time");
+        j = dec (1, 1, 1, 1, 0, 0);
+        CHECK (j.mode == JackMode::externalControl && j.cvToFeed && j.cvToTime, "program: CV -> feed + time");
+        j = dec (0, 0, 0, 0, 1, 1);
+        CHECK (j.mode == JackMode::effectLoop, "program: effect loop");
+        j = dec (1, 0, 1, 1, 1, 0);
+        CHECK (j.mode == JackMode::inactive, "invalid program: jack inactive");
+        CHECK (sumCv (0.0, 1.0) == 1.0 && sumCv (0.6, 0.7) == 1.0 && sumCv (0.25, 0.25) == 0.5, "CV sums with panel control");
+    }
+
+    // Effect loop: send carries the toned wet signal; the return feeds the BBD.
+    {
+        const double fs = 48000;
+        Params p; p.mix = 1.0; p.feed = 0.0; p.timeMs = 100;
+        const int n = 48000;
+        auto run = [&] (bool active, bool withReturn, std::vector<float>& sendOut, std::vector<float>& outL)
+        {
+            Engine e; e.prepare (fs);
+            std::vector<float> l ((size_t) n, 0.0f), r ((size_t) n, 0.0f), ret ((size_t) n, 0.0f);
+            sendOut.assign ((size_t) n, 0.0f);
+            for (int i = 0; i < 96; ++i) l[100 + (size_t) i] = r[100 + (size_t) i] = 0.5f * (float) std::sin (kPi * i / 96);
+            for (int i = 0; i < 4800; ++i) ret[20000 + (size_t) i] = 0.3f * (float) std::sin (2 * kPi * 300 * i / fs);
+            LoopIO io; io.active = active; io.sendL = sendOut.data();
+            io.returnL = withReturn ? ret.data() : nullptr; io.returnR = io.returnL;
+            for (int i = 0; i < n; i += 256)
+            {
+                LoopIO b = io; const int len = std::min (256, n - i);
+                b.sendL = io.sendL + i; b.returnL = io.returnL ? io.returnL + i : nullptr; b.returnR = b.returnL;
+                e.process (l.data() + i, r.data() + i, len, p, b);
+            }
+            outL = l;
+        };
+        std::vector<float> send, out;
+        run (true, true, send, out);
+        CHECK (rms (send, 100, 1000) > 0.01, "loop send carries the input burst");
+        CHECK (rms (out, 4900, 5900) < 0.002, "loop active: dry input burst not delayed (it went out the send)");
+        CHECK (rms (out, 24800, 29600) > 0.05, "loop active: return signal is delayed by the BBD (100 ms)");
+        run (true, false, send, out);
+        CHECK (rms (out, 4900, 48000) < 0.002, "loop active with nothing returned: no echoes");
+        run (false, true, send, out);
+        CHECK (rms (out, 4900, 5900) > 0.01 && rms (out, 24800, 29600) < 0.01, "loop off: normal echo, return ignored");
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures ? "FAILED" : "PASSED", failures, failures == 1 ? "" : "s");

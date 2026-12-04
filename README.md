@@ -24,8 +24,42 @@ what the plugin is modelled on.*
 | **Stereo** | (new) | *Linked*: two matched delays. *Wide*: each side has its own random modulation. *Ping-Pong*: repeats alternate L/R |
 
 Click the upper half of a toggle to move it up and the lower half to move it down.
-Double-click Tone to centre it. Every control is host-automatable, which covers what the
-pedal's CV jack does (expression control of feed and time).
+Double-click Tone to centre it. Every control is host-automatable.
+
+## CV jack programmer
+
+The bottom panel copies the pedal's six internal DIP switches and its TRS CV jack, and behaves
+as the *Programmer's Reference Manual* describes. In the plugin the jack becomes two optional
+buses: a **CV / FX Return** sidechain input and an **FX Send** output.
+
+| Switches 1–6 | Mode | What the jack does |
+|---|---|---|
+| `I O I I O O` (factory default) | External control | CV controls **Feed** |
+| `O I I I O O` | External control | CV controls **Time** |
+| `I I I I O O` | External control | CV controls **Feed and Time** (same CV) |
+| `O O O O I I` | Effect loop | Send the wet signal after **Tone**, return it before the **BBD** |
+| anything else | Inactive | Nothing |
+
+**External control.** The CV is *summed* with the front-panel knob, as on the pedal: with the
+knob at minimum, the full CV range (0–5 V) sweeps the whole control. **CV Source** picks where
+the CV comes from:
+- **Expression:** the CV knob. Automate it or map a MIDI expression pedal to it in your DAW.
+- **Sidechain CV:** the DC level on the left channel (the "tip") of the CV / FX Return input,
+  where 1.0 = 5 V. Use this for CV-capable hosts, modular software, or an LFO plugin.
+- **Sidechain Envelope:** the loudness of whatever is routed to the sidechain, so another track
+  can push the feedback or the time.
+
+With **Sync** on, the host tempo sets the delay time, so CV → Time is ignored.
+
+**Effect loop.** Enable the plugin's **FX Send** output and route it through other effects back
+into its **CV / FX Return** sidechain input. Stereo buses carry L/R; a mono return feeds both
+delay lines. Repeats go back through the loop, so external effects compound with every echo.
+As on the hardware, with the loop engaged and nothing coming back, the delay gets no input.
+The status box shows "CONNECT SEND+RETURN" until both buses are enabled. The host adds at least
+one buffer of latency to the round trip, which lengthens the delay slightly. Sending audio out
+of an effect plugin and back needs a host that routes aux outputs to sidechains, such as
+Reaper, Bitwig or Cubase. Logic doesn't route effect-plugin aux outputs, so use external
+control mode there.
 
 ## The model
 
@@ -85,14 +119,9 @@ Options:
 - `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUCE` uses a local JUCE checkout.
 
 DSP tests (no JUCE needed): `ctest --test-dir build`. They check echo timing at 44.1/48/96 kHz,
-decay, bounded self-oscillation, the idle noise floor, ping-pong routing, a clean dry path and
-sync math.
+decay, bounded self-oscillation, the idle noise floor, ping-pong routing, a clean dry path,
+sync math, DIP-switch decoding and effect-loop routing.
 
 The GitHub Actions workflow (`.github/workflows/build-macos.yml`) builds universal binaries,
 runs the tests, `auval` and `pluginval`, and uploads zipped VST3/AU artifacts. The CI builds
 are only ad-hoc signed. For distribution, sign with a Developer ID and notarize.
-
-## Not modelled
-
-- The pedal's internal FX loop insert and CV-routing DIP switches. Use host automation or
-  modulation instead.

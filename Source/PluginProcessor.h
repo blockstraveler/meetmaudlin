@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "dsp/MaudlinEngine.h"
+#include "dsp/CvJack.h"
 
 namespace ParamIDs
 {
@@ -15,6 +16,9 @@ namespace ParamIDs
     inline constexpr auto sync     = "sync";
     inline constexpr auto division = "division";
     inline constexpr auto stereo   = "stereo";
+    inline constexpr auto cv       = "cv";
+    inline constexpr auto cvSource = "cvsource";
+    inline constexpr const char* dip[6] = { "dip1", "dip2", "dip3", "dip4", "dip5", "dip6" };
 }
 
 class MaudlinProcessor final : public juce::AudioProcessor
@@ -54,6 +58,9 @@ public:
     // For the editor's readout.
     std::atomic<float> currentDelayMs { 250.0f };
     std::atomic<float> currentClockHz { 8192.0f };
+    std::atomic<int> jackMode { 0 };          // maudlin::JackMode
+    std::atomic<bool> jackBusConnected { false };
+    std::atomic<float> currentCv { 0.0f };
 
 private:
     maudlin::Engine engine;
@@ -68,6 +75,12 @@ private:
     std::atomic<float>* pSync = nullptr;
     std::atomic<float>* pDivision = nullptr;
     std::atomic<float>* pStereo = nullptr;
+    std::atomic<float>* pCv = nullptr;
+    std::atomic<float>* pCvSource = nullptr;
+    std::atomic<float>* pDip[6] {};
+
+    juce::AudioBuffer<float> returnScratch;
+    double cvEnvelope = 0.0, cvEnvRelease = 0.0, cvEnvAttack = 0.0;
 
     double lastBpm = 120.0;
 

@@ -31,6 +31,14 @@ public:
     void mouseUp (const juce::MouseEvent&) override {}
 };
 
+// One microswitch of the internal DIP block (ON is up).
+class DipSwitch final : public juce::ToggleButton
+{
+public:
+    DipSwitch() { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+};
+
 class MaudlinEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -56,9 +64,19 @@ private:
     juce::ToggleButton syncButton { "SYNC" };
     juce::ComboBox division, stereoMode;
 
+    // CV jack programmer.
+    DipSwitch dips[6];
+    juce::Slider cvKnob;
+    juce::ComboBox cvSource;
+
     std::unique_ptr<SliderAttachment> aVolume, aFeed, aTone, aMix, aTime, aMod, aComp;
     std::unique_ptr<ButtonAttachment> aSync;
-    std::unique_ptr<ComboAttachment> aDivision, aStereo;
+    std::unique_ptr<ComboAttachment> aDivision, aStereo, aCvSource;
+    std::unique_ptr<SliderAttachment> aCv;
+    std::unique_ptr<ButtonAttachment> aDips[6];
+
+    juce::String jackStatus1, jackStatus2;
+    void updateJackState();
 
     juce::String readout;
 

@@ -2,11 +2,9 @@
 
 namespace
 {
-    const juce::Colour ink      { 0xff1d1d1f };
-    const juce::Colour inkSoft  { 0xff4a4a4f };
-    const juce::Colour metalHi  { 0xffd9d9d6 };
-    const juce::Colour metalLo  { 0xffa9a9a6 };
-    const juce::Colour ledOn    { 0xffff3b2f };
+    // Strictly two colours.
+    const juce::Colour black { 0xff000000 };
+    const juce::Colour white { 0xffffffff };
 
     constexpr int kWidth = 600;
     constexpr int kHeight = 440;
@@ -18,20 +16,33 @@ namespace
     }
 
     juce::Rectangle<int> square (int cx, int cy, int r) { return { cx - r, cy - r, 2 * r, 2 * r }; }
+
+    void strokeDashed (juce::Graphics& g, const juce::Path& p, float thickness)
+    {
+        juce::Path dashed;
+        const float dashes[] = { 3.0f, 3.0f };
+        juce::PathStrokeType (thickness).createDashedStroke (dashed, p, dashes, 2);
+        g.fillPath (dashed);
+    }
 }
 
 //==============================================================================
 PedalLookAndFeel::PedalLookAndFeel()
 {
-    setColour (juce::ComboBox::backgroundColourId, juce::Colours::transparentBlack);
-    setColour (juce::ComboBox::textColourId, ink);
-    setColour (juce::ComboBox::outlineColourId, ink);
-    setColour (juce::ComboBox::arrowColourId, ink);
-    setColour (juce::PopupMenu::backgroundColourId, metalHi);
-    setColour (juce::PopupMenu::textColourId, ink);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, ink);
-    setColour (juce::PopupMenu::highlightedTextColourId, metalHi);
-    setColour (juce::Slider::textBoxTextColourId, ink);
+    setColour (juce::ComboBox::backgroundColourId, white);
+    setColour (juce::ComboBox::textColourId, black);
+    setColour (juce::ComboBox::outlineColourId, black);
+    setColour (juce::ComboBox::arrowColourId, black);
+    setColour (juce::PopupMenu::backgroundColourId, white);
+    setColour (juce::PopupMenu::textColourId, black);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, black);
+    setColour (juce::PopupMenu::highlightedTextColourId, white);
+    setColour (juce::Slider::textBoxTextColourId, black);
+    setColour (juce::BubbleComponent::backgroundColourId, white);
+    setColour (juce::BubbleComponent::outlineColourId, black);
+    setColour (juce::TooltipWindow::backgroundColourId, white);
+    setColour (juce::TooltipWindow::textColourId, black);
+    setColour (juce::TooltipWindow::outlineColourId, black);
 }
 
 void PedalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
@@ -42,38 +53,40 @@ void PedalLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w,
     const float r = jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto c = bounds.getCentre();
     const float angle = startAngle + pos * (endAngle - startAngle);
-    const float alpha = s.isEnabled() ? 1.0f : 0.45f;
+    const bool enabled = s.isEnabled();
 
-    // Drop shadow.
-    g.setColour (Colours::black.withAlpha (0.35f * alpha));
-    g.fillEllipse (Rectangle<float> (2 * r, 2 * r).withCentre (c.translated (0, r * 0.09f)));
-
-    // Knob body with a knurled skirt.
-    const auto body = Rectangle<float> (2 * r * 0.94f, 2 * r * 0.94f).withCentre (c);
-    g.setGradientFill (ColourGradient (Colour (0xff3a3a3e).withMultipliedAlpha (alpha), c.x - r, c.y - r,
-                                       Colour (0xff0e0e10).withMultipliedAlpha (alpha), c.x + r, c.y + r, false));
-    g.fillEllipse (body);
-    g.setColour (Colours::black.withAlpha (0.5f * alpha));
-    for (int i = 0; i < 48; ++i)
+    // Scale ticks around the knob.
+    g.setColour (black);
+    for (int i = 0; i <= 10; ++i)
     {
-        const float a = MathConstants<float>::twoPi * (float) i / 48.0f;
-        g.drawLine (c.x + std::sin (a) * r * 0.80f, c.y - std::cos (a) * r * 0.80f,
-                    c.x + std::sin (a) * r * 0.93f, c.y - std::cos (a) * r * 0.93f, 1.0f);
+        const float a = startAngle + (endAngle - startAngle) * (float) i / 10.0f;
+        const float r0 = r * 0.97f, r1 = r * (i % 5 == 0 ? 1.10f : 1.04f);
+        g.drawLine (c.x + std::sin (a) * r0, c.y - std::cos (a) * r0,
+                    c.x + std::sin (a) * r1, c.y - std::cos (a) * r1, 1.2f);
     }
-    g.setColour (Colours::black.withAlpha (0.8f * alpha));
-    g.drawEllipse (body, 1.2f);
 
-    // Cap highlight.
-    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.16f * alpha), c.x, c.y - r * 0.7f,
-                                       Colours::transparentWhite, c.x, c.y + r * 0.2f, false));
-    g.fillEllipse (Rectangle<float> (2 * r * 0.70f, 2 * r * 0.70f).withCentre (c));
+    const auto body = Rectangle<float> (2 * r * 0.86f, 2 * r * 0.86f).withCentre (c);
+    Path pointer;
+    pointer.addRoundedRectangle (-r * 0.04f, -r * 0.80f, r * 0.08f, r * 0.42f, r * 0.04f);
+    pointer.applyTransform (AffineTransform::rotation (angle).translated (c));
 
-    // Pointer line.
-    Path line;
-    line.addRoundedRectangle (-r * 0.035f, -r * 0.9f, r * 0.07f, r * 0.48f, r * 0.03f);
-    line.applyTransform (AffineTransform::rotation (angle).translated (c));
-    g.setColour (Colour (0xffeeeeea).withAlpha (alpha));
-    g.fillPath (line);
+    if (enabled)
+    {
+        g.setColour (black);
+        g.fillEllipse (body);
+        g.setColour (white);
+        g.drawEllipse (body.reduced (r * 0.10f), 1.0f); // cap edge
+        g.fillPath (pointer);
+    }
+    else
+    {
+        // Disabled: outline only.
+        g.setColour (black);
+        Path outline;
+        outline.addEllipse (body);
+        strokeDashed (g, outline, 1.5f);
+        g.fillPath (pointer);
+    }
 }
 
 void PedalLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float,
@@ -84,7 +97,7 @@ void PedalLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w,
     const auto c = b.getCentre();
     const float nut = jmin (b.getWidth() * 0.5f, b.getHeight() * 0.3f) * 0.8f;
 
-    // Hex nut.
+    // Hex nut, line-drawn.
     Path hex;
     for (int i = 0; i < 6; ++i)
     {
@@ -93,12 +106,10 @@ void PedalLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w,
         i == 0 ? hex.startNewSubPath (p) : hex.lineTo (p);
     }
     hex.closeSubPath();
-    g.setGradientFill (ColourGradient (Colour (0xffe8e8e8), c.x - nut, c.y - nut,
-                                       Colour (0xff8a8a8a), c.x + nut, c.y + nut, false));
+    g.setColour (white);
     g.fillPath (hex);
-    g.setColour (inkSoft);
-    g.strokePath (hex, PathStrokeType (1.0f));
-    g.setColour (Colour (0xff2b2b2b));
+    g.setColour (black);
+    g.strokePath (hex, PathStrokeType (1.5f));
     g.fillEllipse (Rectangle<float> (nut * 0.9f, nut * 0.9f).withCentre (c));
 
     // Bat lever: -1 = down, 0 = centre, +1 = up.
@@ -107,63 +118,84 @@ void PedalLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w,
     const float dir = norm * 2.0f - 1.0f;
     const float len = b.getHeight() * 0.36f;
     const Point<float> tipPt (c.x, c.y - dir * len);
+    const float head = nut * 0.85f;
 
-    if (std::abs (dir) < 0.01f)
-    {
-        g.setGradientFill (ColourGradient (Colours::white, c.x - 3, c.y - 3, Colour (0xff9a9a9a), c.x + 4, c.y + 4, false));
-        g.fillEllipse (Rectangle<float> (nut * 0.75f, nut * 0.75f).withCentre (c));
-    }
-    else
+    if (std::abs (dir) > 0.01f)
     {
         Path bat;
         bat.startNewSubPath (c);
         bat.lineTo (tipPt);
-        g.setColour (Colour (0xffc8c8c8));
+        g.setColour (black);
         g.strokePath (bat, PathStrokeType (nut * 0.45f, PathStrokeType::curved, PathStrokeType::rounded));
-        g.setColour (Colours::black.withAlpha (0.35f));
-        g.strokePath (bat, PathStrokeType (1.0f));
-        g.setGradientFill (ColourGradient (Colours::white, tipPt.x - 3, tipPt.y - 3, Colour (0xff8f8f8f), tipPt.x + 4, tipPt.y + 4, false));
-        g.fillEllipse (Rectangle<float> (nut * 0.8f, nut * 0.8f).withCentre (tipPt));
-        g.setColour (Colours::black.withAlpha (0.4f));
-        g.drawEllipse (Rectangle<float> (nut * 0.8f, nut * 0.8f).withCentre (tipPt), 0.8f);
     }
+    g.setColour (black);
+    g.fillEllipse (Rectangle<float> (head, head).withCentre (tipPt));
+    g.setColour (white);
+    g.fillEllipse (Rectangle<float> (head * 0.4f, head * 0.4f).withCentre (tipPt.translated (-head * 0.12f, -head * 0.12f)));
 }
 
 void PedalLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool highlighted, bool)
 {
     using namespace juce;
     auto area = b.getLocalBounds().toFloat();
-    const auto led = area.removeFromLeft (area.getHeight()).reduced (area.getHeight() * 0.28f);
+    const auto led = area.removeFromLeft (area.getHeight()).reduced (area.getHeight() * 0.25f);
     const bool on = b.getToggleState();
 
+    g.setColour (black);
     if (on)
     {
-        g.setColour (ledOn.withAlpha (0.35f));
-        g.fillEllipse (led.expanded (3.0f));
+        g.fillEllipse (led);
+        g.drawEllipse (led.expanded (3.0f), 1.0f); // "lit" ring
     }
-    g.setColour (on ? ledOn : Colour (0xff5a1612));
-    g.fillEllipse (led);
-    g.setColour (Colours::black.withAlpha (0.6f));
-    g.drawEllipse (led, 1.0f);
+    else
+    {
+        g.drawEllipse (led, 1.5f);
+    }
 
-    g.setColour (highlighted ? Colours::black : ink);
     g.setFont (labelFont (12.0f));
     g.drawText (b.getButtonText(), area.withTrimmedLeft (6.0f), Justification::centredLeft);
+    if (highlighted)
+        g.drawHorizontalLine ((int) area.getBottom() - 3, area.getX() + 6.0f, area.getRight() - 8.0f);
 }
 
 void PedalLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int,
                                      juce::ComboBox& box)
 {
     using namespace juce;
-    const float alpha = box.isEnabled() ? 1.0f : 0.4f;
-    auto r = Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-    g.setColour (ink.withAlpha (alpha));
-    g.drawRoundedRectangle (r, 3.0f, 1.2f);
+    auto r = Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.75f);
+    g.setColour (white);
+    g.fillRect (r);
+    g.setColour (black);
+    if (box.isEnabled())
+    {
+        g.drawRect (r, 1.5f);
+    }
+    else
+    {
+        Path outline;
+        outline.addRectangle (r);
+        strokeDashed (g, outline, 1.0f);
+    }
 
     Path arrow;
     const float ax = (float) w - 14.0f, ay = (float) h * 0.5f;
     arrow.addTriangle (ax - 4, ay - 2, ax + 4, ay - 2, ax, ay + 3);
     g.fillPath (arrow);
+}
+
+void PedalLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
+{
+    // Like the default, but never greyed out when disabled: everything is black or white.
+    g.fillAll (label.findColour (juce::Label::backgroundColourId));
+    if (! label.isBeingEdited())
+    {
+        g.setColour (label.findColour (juce::Label::textColourId).withAlpha (1.0f));
+        g.setFont (getLabelFont (label));
+        const auto area = getLabelBorderSize (label).subtractedFrom (label.getLocalBounds());
+        g.drawFittedText (label.getText(), area, label.getJustificationType(),
+                          juce::jmax (1, (int) ((float) area.getHeight() / getLabelFont (label).getHeight())),
+                          label.getMinimumHorizontalScale());
+    }
 }
 
 juce::Font PedalLookAndFeel::getComboBoxFont (juce::ComboBox&) { return labelFont (12.0f); }
@@ -260,7 +292,7 @@ void MaudlinEditor::timerCallback()
     if (text != readout)
     {
         readout = text;
-        repaint (370, 250, 200, 24);
+        repaint (376, 262, 188, 22);
     }
 }
 
@@ -284,44 +316,26 @@ void MaudlinEditor::paint (juce::Graphics& g)
 {
     using namespace juce;
 
-    g.fillAll (Colour (0xff141416));
+    g.fillAll (black);
 
-    // Enclosure: brushed aluminium.
+    // Enclosure: white face, black keyline.
     const auto box = getLocalBounds().toFloat().reduced (10.0f);
-    g.setColour (Colours::black.withAlpha (0.5f));
-    g.fillRoundedRectangle (box.translated (0, 3), 16.0f);
-    g.setGradientFill (ColourGradient (metalHi, box.getX(), box.getY(), metalLo, box.getRight(), box.getBottom(), false));
+    g.setColour (white);
     g.fillRoundedRectangle (box, 16.0f);
-
-    {
-        Graphics::ScopedSaveState save (g);
-        Path clip;
-        clip.addRoundedRectangle (box, 16.0f);
-        g.reduceClipRegion (clip);
-        Random rng (42);
-        for (float yy = box.getY(); yy < box.getBottom(); yy += 1.0f)
-        {
-            g.setColour ((rng.nextBool() ? Colours::white : Colours::black).withAlpha (0.025f + 0.03f * rng.nextFloat()));
-            g.drawHorizontalLine ((int) yy, box.getX(), box.getRight());
-        }
-    }
-    g.setColour (Colours::black.withAlpha (0.35f));
-    g.drawRoundedRectangle (box, 16.0f, 1.5f);
-    g.setColour (Colours::white.withAlpha (0.5f));
-    g.drawRoundedRectangle (box.reduced (1.5f), 15.0f, 1.0f);
+    g.setColour (black);
+    g.drawRoundedRectangle (box.reduced (6.0f), 11.0f, 1.5f);
 
     // Knob legends.
-    g.setColour (ink);
     g.setFont (labelFont (12.0f));
     auto legend = [&g] (const String& t, Rectangle<int> knob)
     {
-        g.drawText (t, knob.getX() - 30, knob.getBottom() + 2, knob.getWidth() + 60, 16, Justification::centred);
+        g.drawText (t, knob.getX() - 30, knob.getBottom() + 4, knob.getWidth() + 60, 16, Justification::centred);
     };
     legend ("VOLUME", volume.getBounds());
     legend ("FEED", feed.getBounds());
     legend ("TONE", tone.getBounds());
     legend ("MIX", mix.getBounds());
-    legend ("TIME", time.getBounds().translated (0, -2));
+    legend ("TIME", time.getBounds().translated (0, 2));
 
     // Toggle legends, as on the pedal: M (0 / 1 / 2) and C (0 / 1).
     auto switchLegend = [&g] (const String& name, Rectangle<int> b, bool threeWay)
@@ -338,37 +352,33 @@ void MaudlinEditor::paint (juce::Graphics& g)
     switchLegend ("C", compSwitch.getBounds(), false);
 
     g.setFont (labelFont (9.0f, false));
-    g.setColour (inkSoft);
     g.drawText ("MODULATION", modSwitch.getX() - 40, modSwitch.getBottom() + 14, modSwitch.getWidth() + 80, 12, Justification::centred);
     g.drawText ("COMPRESSION", compSwitch.getX() - 40, compSwitch.getBottom() + 14, compSwitch.getWidth() + 80, 12, Justification::centred);
 
-    // Delay readout.
-    g.setColour (ink);
-    g.setFont (labelFont (11.0f, false));
-    g.drawText (readout, 370, 250, 200, 24, Justification::centred);
+    // Delay readout in an inverted strip.
+    const Rectangle<int> readoutBox (376, 262, 188, 22);
+    g.fillRect (readoutBox);
+    g.setColour (white);
+    g.setFont (labelFont (11.0f, false).withExtraKerningFactor (0.12f));
+    g.drawText (readout, readoutBox, Justification::centred);
+    g.setColour (black);
 
     // Footer.
-    g.setColour (ink.withAlpha (0.25f));
-    g.drawHorizontalLine (338, 34.0f, (float) getWidth() - 34.0f);
+    g.fillRect (34, 337, getWidth() - 68, 2);
 
-    g.setColour (ink);
     g.setFont (labelFont (26.0f));
     g.drawText ("MAUDLIN", 34, 346, 200, 30, Justification::centredLeft);
     g.setFont (labelFont (10.0f, false));
-    g.setColour (inkSoft);
     g.drawText ("MN3205 ANALOGUE DELAY", 34, 376, 200, 14, Justification::centredLeft);
     g.drawText ("STEREO", 430, 344, 120, 14, Justification::centred);
     g.drawText ("DIVISION", 316, 344, 78, 14, Justification::centred);
 
-    // Footswitch-style screws in the corners.
+    // Corner screws.
     for (auto pt : { Point<float> (30, 30), Point<float> ((float) getWidth() - 30, 30),
                      Point<float> (30, (float) getHeight() - 30), Point<float> ((float) getWidth() - 30, (float) getHeight() - 30) })
     {
-        const auto s = Rectangle<float> (9, 9).withCentre (pt);
-        g.setColour (Colour (0xff8c8c8a));
-        g.fillEllipse (s);
-        g.setColour (Colours::black.withAlpha (0.5f));
-        g.drawEllipse (s, 0.8f);
-        g.drawLine (pt.x - 3, pt.y, pt.x + 3, pt.y, 1.0f);
+        const auto sc = Rectangle<float> (9, 9).withCentre (pt);
+        g.drawEllipse (sc, 1.2f);
+        g.drawLine (pt.x - 3, pt.y, pt.x + 3, pt.y, 1.2f);
     }
 }

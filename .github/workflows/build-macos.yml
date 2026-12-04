@@ -1,0 +1,61 @@
+name: macOS build (VST3 + AU)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (universal arm64 + x86_64)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release -j 4
+
+      - name: DSP tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Ad-hoc sign bundles
+        run: |
+          ART=build/Maudlin_artefacts/Release
+          codesign --force --deep --sign - "$ART/VST3/Maudlin.vst3"
+          codesign --force --deep --sign - "$ART/AU/Maudlin.component"
+          lipo -info "$ART/VST3/Maudlin.vst3/Contents/MacOS/Maudlin"
+          lipo -info "$ART/AU/Maudlin.component/Contents/MacOS/Maudlin"
+
+      - name: Install for validation
+        run: |
+          ART=build/Maudlin_artefacts/Release
+          mkdir -p ~/Library/Audio/Plug-Ins/Components ~/Library/Audio/Plug-Ins/VST3
+          cp -R "$ART/AU/Maudlin.component" ~/Library/Audio/Plug-Ins/Components/
+          cp -R "$ART/VST3/Maudlin.vst3" ~/Library/Audio/Plug-Ins/VST3/
+          killall -9 AudioComponentRegistrar || true
+
+      - name: auval
+        run: auval -strict -v aufx Mdl1 Mdln
+
+      - name: pluginval
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
+            --validate ~/Library/Audio/Plug-Ins/VST3/Maudlin.vst3
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
+            --validate ~/Library/Audio/Plug-Ins/Components/Maudlin.component
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          ART=build/Maudlin_artefacts/Release
+          ditto -c -k --keepParent "$ART/VST3/Maudlin.vst3" dist/Maudlin-VST3-macOS.zip
+          ditto -c -k --keepParent "$ART/AU/Maudlin.component" dist/Maudlin-AU-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Maudlin-macOS
+          path: dist/*.zip

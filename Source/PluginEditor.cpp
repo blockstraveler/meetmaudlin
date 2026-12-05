@@ -7,7 +7,7 @@ namespace
     const juce::Colour white { 0xffffffff };
 
     constexpr int kWidth = 600;
-    constexpr int kHeight = 440;
+    constexpr int kHeight = 540;
 
     juce::Font labelFont (float size, bool bold = true)
     {
@@ -217,6 +217,20 @@ void ToggleSwitch::mouseDown (const juce::MouseEvent& e)
 }
 
 //==============================================================================
+void DipSwitch::paintButton (juce::Graphics& g, bool highlighted, bool)
+{
+    auto slot = getLocalBounds().toFloat().reduced (2.0f, 1.0f);
+    g.setColour (white);
+    g.fillRect (slot);
+    g.setColour (black);
+    g.drawRect (slot, highlighted ? 2.0f : 1.2f);
+    auto actuator = slot.reduced (3.0f);
+    actuator = getToggleState() ? actuator.removeFromTop (actuator.getHeight() * 0.5f)
+                                : actuator.removeFromBottom (actuator.getHeight() * 0.5f);
+    g.fillRect (actuator);
+}
+
+//==============================================================================
 MaudlinEditor::MaudlinEditor (MaudlinProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
@@ -264,8 +278,30 @@ MaudlinEditor::MaudlinEditor (MaudlinProcessor& p)
     aDivision = std::make_unique<ComboAttachment> (st, ParamIDs::division, division);
     aStereo   = std::make_unique<ComboAttachment> (st, ParamIDs::stereo, stereoMode);
 
+    // CV jack programmer.
+    for (int i = 0; i < 6; ++i)
+    {
+        addAndMakeVisible (dips[i]);
+        dips[i].setTooltip ("DIP switch " + juce::String (i + 1));
+        aDips[i] = std::make_unique<ButtonAttachment> (st, ParamIDs::dip[i], dips[i]);
+        dips[i].onStateChange = [this] { updateJackState(); };
+    }
+    setupKnob (cvKnob);
+    cvKnob.setTooltip ("Expression pedal / CV (0-5 V). Summed with FEED and/or TIME.");
+    addAndMakeVisible (cvSource);
+    if (auto* param = dynamic_cast<juce::AudioParameterChoice*> (st.getParameter (ParamIDs::cvSource)))
+        cvSource.addItemList (param->choices, 1);
+    cvSource.setJustificationType (juce::Justification::centred);
+    cvSource.setTooltip ("Expression: the CV knob (automate it or map a pedal). "
+                         "Sidechain CV: DC level on the CV / FX Return input (1.0 = 5 V). "
+                         "Sidechain Envelope: loudness of the sidechain input.");
+    aCv = std::make_unique<SliderAttachment> (st, ParamIDs::cv, cvKnob);
+    aCvSource = std::make_unique<ComboAttachment> (st, ParamIDs::cvSource, cvSource);
+    cvSource.onChange = [this] { updateJackState(); };
+
     syncButton.onStateChange = [this] { updateSyncState(); };
     updateSyncState();
+    updateJackState();
 
     setSize (kWidth, kHeight);
     timerCallback();
@@ -284,8 +320,46 @@ void MaudlinEditor::updateSyncState()
     division.setEnabled (synced);
 }
 
+void MaudlinEditor::updateJackState()
+{
+    bool s[6];
+    for (int i = 0; i < 6; ++i)
+        s[i] = dips[i].getToggleState();
+    const auto jack = maudlin::decodeDips (s);
+    const bool ext = jack.mode == maudlin::JackMode::externalControl;
+    cvSource.setEnabled (ext);
+    cvKnob.setEnabled (ext && cvSource.getSelectedItemIndex() == 0);
+
+    juce::String l1, l2;
+    switch (jack.mode)
+    {
+        case maudlin::JackMode::externalControl:
+            l1 = "EXTERNAL CONTROL";
+            l2 = jack.cvToFeed && jack.cvToTime ? "CV > FEED + TIME"
+               : jack.cvToFeed ? "CV > FEED"
+               : jack.cvToTime ? "CV > TIME" : "CV > NOTHING";
+            break;
+        case maudlin::JackMode::effectLoop:
+            l1 = "EFFECT LOOP";
+            l2 = proc.jackBusConnected.load() ? "SEND / RETURN" : "CONNECT SEND+RETURN";
+            break;
+        case maudlin::JackMode::inactive:
+            l1 = "JACK INACTIVE";
+            l2 = "INVALID PROGRAM";
+            break;
+    }
+    if (l1 != jackStatus1 || l2 != jackStatus2)
+    {
+        jackStatus1 = l1;
+        jackStatus2 = l2;
+        repaint (430, 438, 140, 60);
+    }
+}
+
 void MaudlinEditor::timerCallback()
 {
+    updateJackState();
+
     const float ms = proc.currentDelayMs.load();
     const float clk = proc.currentClockHz.load();
     auto text = juce::String (ms, 1) + " ms   " + juce::String (clk / 1000.0f, 2) + " kHz clk";
@@ -310,6 +384,12 @@ void MaudlinEditor::resized()
     syncButton.setBounds (232, 360, 80, 24);
     division.setBounds (316, 360, 78, 24);
     stereoMode.setBounds (430, 360, 120, 24);
+
+    // Programmer panel: DIP block, CV knob, CV source.
+    for (int i = 0; i < 6; ++i)
+        dips[i].setBounds (54 + i * 20, 446, 18, 40);
+    cvKnob.setBounds (square (222, 466, 26));
+    cvSource.setBounds (276, 456, 140, 24);
 }
 
 void MaudlinEditor::paint (juce::Graphics& g)
@@ -372,6 +452,30 @@ void MaudlinEditor::paint (juce::Graphics& g)
     g.drawText ("MN3205 ANALOGUE DELAY", 34, 376, 200, 14, Justification::centredLeft);
     g.drawText ("STEREO", 430, 344, 120, 14, Justification::centred);
     g.drawText ("DIVISION", 316, 344, 78, 14, Justification::centred);
+
+    // Programmer panel (the pedal's internal DIP switches + CV jack).
+    g.fillRect (34, 404, getWidth() - 68, 1);
+    g.setFont (labelFont (10.0f));
+    g.drawText ("CV JACK PROGRAMMER", 34, 412, 300, 14, Justification::centredLeft);
+
+    const Rectangle<int> dipBlock (46, 432, 132, 70);
+    g.drawRect (dipBlock, 2);
+    g.setFont (labelFont (8.0f, false));
+    g.drawText ("ON", 54, 434, 30, 11, Justification::centredLeft);
+    for (int i = 0; i < 6; ++i)
+        g.drawText (String (i + 1), dips[i].getX(), 488, dips[i].getWidth(), 12, Justification::centred);
+
+    g.setFont (labelFont (10.0f));
+    g.drawText ("CV", cvKnob.getX() - 20, cvKnob.getBottom() + 2, cvKnob.getWidth() + 40, 14, Justification::centred);
+    g.setFont (labelFont (9.0f, false));
+    g.drawText ("CV SOURCE", cvSource.getX(), cvSource.getY() - 16, cvSource.getWidth(), 12, Justification::centred);
+
+    const Rectangle<int> status (430, 446, 136, 40);
+    g.drawRect (status, 1);
+    g.setFont (labelFont (9.0f).withExtraKerningFactor (0.15f));
+    g.drawText (jackStatus1, status.withHeight (20).translated (0, 2), Justification::centred);
+    g.setFont (labelFont (9.0f, false).withExtraKerningFactor (0.15f));
+    g.drawText (jackStatus2, status.withTrimmedTop (18), Justification::centred);
 
     // Corner screws.
     for (auto pt : { Point<float> (30, 30), Point<float> ((float) getWidth() - 30, 30),

@@ -24,6 +24,19 @@ struct Params
     StereoMode stereo = StereoMode::linked;
 };
 
+// Effect loop I/O (the pedal's CV jack in "effect loop" mode): the wet signal is
+// sent out just after the TONE stage and the return feeds the BBD. Any pointer
+// may be null; a null return with active == true means "nothing plugged into the
+// return", which (as on the hardware) leaves the delay line with no input.
+struct LoopIO
+{
+    bool active = false;
+    float* sendL = nullptr;
+    float* sendR = nullptr;
+    const float* returnL = nullptr;
+    const float* returnR = nullptr;
+};
+
 class Engine
 {
 public:
@@ -55,7 +68,8 @@ public:
 
     void reset() { prepare (fs); }
 
-    void process (float* left, float* right, int numSamples, const Params& p) noexcept
+    void process (float* left, float* right, int numSamples, const Params& p,
+                  const LoopIO& loop = {}) noexcept
     {
         if (first)
         {
@@ -101,19 +115,27 @@ public:
             const double inL = left[i];
             const double inR = mono ? inL : (double) right[i];
 
+            // Effect-loop return for each line (mono hosts use the left return for both).
+            const double retL = loop.returnL != nullptr ? (double) loop.returnL[i] : 0.0;
+            const double retR = loop.returnR != nullptr ? (double) loop.returnR[i] : retL;
+            double sendL = 0.0, sendR = 0.0;
+
             double wetL, wetR;
             if (pingPong)
             {
                 // Input enters the left line only; each line's output feeds the other.
                 const double monoIn = 0.5 * (inL + inR);
-                wetL = runWetPath (chans[0], monoIn, chans[1].fb);
-                wetR = runWetPath (chans[1], 0.0, chans[0].fb);
+                wetL = runWetPath (chans[0], monoIn, chans[1].fb, loop.active, retL, sendL);
+                wetR = runWetPath (chans[1], 0.0, chans[0].fb, loop.active, retR, sendR);
             }
             else
             {
-                wetL = runWetPath (chans[0], inL, chans[0].fb);
-                wetR = mono ? 0.0 : runWetPath (chans[1], inR, chans[1].fb);
+                wetL = runWetPath (chans[0], inL, chans[0].fb, loop.active, retL, sendL);
+                wetR = mono ? 0.0 : runWetPath (chans[1], inR, chans[1].fb, loop.active, retR, sendR);
             }
+
+            if (loop.sendL != nullptr) loop.sendL[i] = (float) sendL;
+            if (loop.sendR != nullptr) loop.sendR[i] = (float) (mono ? sendL : sendR);
 
             chans[0].fb = softClip (wetL * feedGain);
             chans[1].fb = softClip (wetR * feedGain);
@@ -151,10 +173,14 @@ private:
         double wetOut = 0.0;
     };
 
-    static inline double runWetPath (Channel& ch, double in, double fb) noexcept
+    static inline double runWetPath (Channel& ch, double in, double fb,
+                                     bool loopActive, double loopReturn, double& loopSend) noexcept
     {
         double x = ch.comp.process (in + fb);
         x = ch.tone.process (x);
+        loopSend = x;
+        if (loopActive)
+            x = loopReturn;
         double y = ch.bbd.process (x);
         y = ch.vcf.process (y);
         y = ch.dcLoop.process (y);
